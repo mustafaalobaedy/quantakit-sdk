@@ -47,8 +47,18 @@ Bit strings are written with the highest qubit on the left (`"01"` means q0 = 1,
 `qc.measure(...)` gives `data.c`; `qc.measure_all()` gives `data.meas`. `result[0].join_data().get_counts()` works for
 both. See https://quantakit.my/docs#register-names.
 
+## Noise on QuantaKit Cloud (1.1+)
+```python
+from quantakit.cloud import CloudService, NoiseModel
+backend = CloudService().backend("qk-sim-density")        # density-matrix simulator with noise
+backend.set_options(noise=NoiseModel(depolarizing_2q=0.05, readout=0.02))
+result = Sampler(backend).run([qc], shots=1000, seed=7).result()[0]
+result.metadata["fidelity"], result.metadata["purity"]
+```
+Details: https://quantakit.my/docs#noise. Offline, build noise by hand with `DensityMatrix` and `Operator`, or use `LocalSimulator(readout_error=...)`.
+
 ## Stability promise (Book Edition)
-- Version **1.0.0** is frozen for the book. Pin it: `pip install quantakit==1.0.0`.
+- Version **1.0.0** is frozen for the book. Pin it: `pip install quantakit==1.0.0`. Version **1.1.0** adds cloud noise settings and runs all 1.0 code unchanged.
 - Every **1.x** release keeps every documented 1.0 API working. Anything deprecated keeps working for at least two minor releases.
 - Breaking changes only happen in 2.0, which will be announced and will never replace 1.x on existing installs.
 

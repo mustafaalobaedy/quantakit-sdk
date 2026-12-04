@@ -23,7 +23,7 @@ def bell():
 # ───────── circuits ─────────
 
 def test_version_is_book_edition():
-    assert quantakit.__version__ == "1.0.0"
+    assert quantakit.__version__ == "1.1.0"
     assert quantakit.BOOK_EDITION == "1.0"
 
 

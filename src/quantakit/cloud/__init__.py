@@ -4,6 +4,13 @@
 >>> service = CloudService(token="qk_...")          # or set the QK_TOKEN environment variable
 >>> backend = service.least_busy(min_qubits=2)
 >>> job = Sampler(backend).run([transpile(qc, backend)], shots=4000)
+
+Noise on the density-matrix simulator (SDK 1.1+):
+
+>>> backend = service.backend("qk-sim-density")
+>>> backend.set_options(noise=NoiseModel(depolarizing_2q=0.05, readout=0.02))
+>>> result = Sampler(backend).run([qc], shots=1000, seed=7).result()[0]
+>>> result.metadata["fidelity"], result.metadata["purity"]
 """
 
 from __future__ import annotations
@@ -12,6 +19,7 @@ import json
 import os
 import time
 import urllib.error
+from dataclasses import dataclass, fields
 import urllib.request
 from typing import Any
 
@@ -29,6 +37,61 @@ DEFAULT_URL = "https://quantakit.my"
 CLOUD_GATES = ["id", "x", "y", "z", "h", "s", "sdg", "sx", "t", "tdg", "p", "rx", "ry", "rz", "u",
                "cx", "cy", "cz", "ch", "cp", "crz", "swap", "rzz", "ccx", "cswap"]
 CLOUD_MAX_QUBITS = 16
+
+# SDK field name → REST API field name
+_NOISE_API = {"depolarizing_1q": "depolarizing1", "depolarizing_2q": "depolarizing2",
+              "amplitude_damping": "amplitudeDamping", "phase_damping": "phaseDamping", "readout": "readout"}
+
+
+@dataclass(frozen=True)
+class NoiseModel:
+    """Noise for cloud backends that support it (``backend.supports_noise``, e.g. ``qk-sim-density``). New in 1.1.
+
+    Every value is a probability per gate, applied to the qubits the gate touches. Leave a value as ``None``
+    to use the backend's default (``backend.default_noise``).
+
+    - ``depolarizing_1q``: depolarizing after 1-qubit gates (rho → (1-p)·rho + p·I/2)
+    - ``depolarizing_2q``: joint depolarizing after multi-qubit gates
+    - ``amplitude_damping``: |1⟩ decays to |0⟩ (T1)
+    - ``phase_damping``: loss of phase (T2)
+    - ``readout``: each measured bit is reported flipped (at most 0.5)
+    """
+
+    depolarizing_1q: float | None = None
+    depolarizing_2q: float | None = None
+    amplitude_damping: float | None = None
+    phase_damping: float | None = None
+    readout: float | None = None
+
+    def __post_init__(self):
+        for f in fields(self):
+            v = getattr(self, f.name)
+            if v is None:
+                continue
+            top = 0.5 if f.name == "readout" else 1.0
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not (0 <= v <= top):
+                raise QuantaKitError(f"NoiseModel.{f.name} must be a number from 0 to {top}, got {v!r}.", code="QK-1004")
+
+    @classmethod
+    def ideal(cls) -> "NoiseModel":
+        """No noise at all (all five values 0)."""
+        return cls(0.0, 0.0, 0.0, 0.0, 0.0)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "NoiseModel":
+        """Accepts SDK names (``depolarizing_2q``) or REST API names (``depolarizing2``)."""
+        back = {v: k for k, v in _NOISE_API.items()}
+        out = {}
+        for k, v in (d or {}).items():
+            name = k if k in _NOISE_API else back.get(k)
+            if name is None:
+                raise QuantaKitError(f"Unknown noise setting {k!r}.", f"Use {', '.join(_NOISE_API)}.", "QK-1004")
+            out[name] = v
+        return cls(**out)
+
+    def to_api(self) -> dict:
+        """The REST API form (only the values that are set)."""
+        return {_NOISE_API[f.name]: float(getattr(self, f.name)) for f in fields(self) if getattr(self, f.name) is not None}
 
 
 class CloudService:
@@ -95,6 +158,36 @@ class CloudBackend:
         self.num_qubits: int = min(int(info.get("num_qubits", 0)), CLOUD_MAX_QUBITS) if self.simulator else int(info.get("num_qubits", 0))
         gates = info.get("native_gates") or ["any"]
         self.basis_gates: list[str] | None = None if "any" in gates else [g for g in gates if g in CLOUD_GATES] or None
+        self.supports_noise: bool = bool(info.get("supports_noise"))
+        self._options: dict[str, Any] = {"noise": None}
+
+    @property
+    def default_noise(self) -> NoiseModel | None:
+        """The noise this backend uses when you set none (``None`` if it has no noise settings). New in 1.1."""
+        d = self._info.get("default_noise")
+        return NoiseModel.from_dict(d) if d else None
+
+    @property
+    def options(self) -> dict:
+        """Current run options (``noise``). New in 1.1."""
+        return dict(self._options)
+
+    def set_options(self, noise: "NoiseModel | dict | None" = None) -> "CloudBackend":
+        """Set run options for jobs sent to this backend. ``noise=None`` goes back to the backend default. New in 1.1.
+
+        >>> backend.set_options(noise=NoiseModel(depolarizing_2q=0.05))
+        >>> backend.set_options(noise=NoiseModel.ideal())       # switch noise off
+        """
+        if noise is not None:
+            if isinstance(noise, dict):
+                noise = NoiseModel.from_dict(noise)
+            if not isinstance(noise, NoiseModel):
+                raise QuantaKitError("noise must be a NoiseModel, a dict or None.", code="QK-1004")
+            if not self.supports_noise:
+                raise QuantaKitError(f"{self.name} has no noise settings.",
+                                     "Use a backend with supports_noise, e.g. service.backend('qk-sim-density').", "QK-1004")
+        self._options["noise"] = noise
+        return self
 
     def status(self) -> BackendStatus:
         i = self._service._request("GET", f"/backends/{self.name}")
@@ -122,12 +215,19 @@ class CloudBackend:
             res = self._service._request("POST", "/jobs", {
                 "backend": self.name, "primitive": "sampler",
                 "pubs": [{"circuit": {"format": "qasm3", "data": qasm}, "shots": shots}],
-                "options": {"seed": None if seed is None else seed + k, "name": circ.name, "sdk_version": __version__,
-                            "optimization_level": (circ.metadata.get("transpile") or {}).get("optimization_level", 1)},
+                "options": self._job_options(circ, None if seed is None else seed + k),
             })
             ids.append(res["job_id"])
             maps.append(circ)
         return _CloudJob(self._service, ids, maps, shots).as_primitive_job()
+
+    def _job_options(self, circ: QuantumCircuit, seed: int | None) -> dict:
+        opts = {"seed": seed, "name": circ.name, "sdk_version": __version__,
+                "optimization_level": (circ.metadata.get("transpile") or {}).get("optimization_level", 1)}
+        noise = self._options.get("noise")
+        if noise is not None:
+            opts["noise"] = noise.to_api()
+        return opts
 
     def __repr__(self):
         return f"<CloudBackend '{self.name}' {'simulator' if self.simulator else 'QPU'} {self.num_qubits} qubits>"
@@ -207,4 +307,4 @@ class _CloudJob:
         return PrimitiveJob(None, ",".join(self.ids), fetch=self.fetch, status_fn=self.status, cancel_fn=self.cancel)
 
 
-__all__ = ["CloudService", "CloudBackend", "CLOUD_GATES"]
+__all__ = ["CloudService", "CloudBackend", "NoiseModel", "CLOUD_GATES"]

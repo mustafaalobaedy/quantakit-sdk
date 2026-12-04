@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quantakit"
-version = "1.0.0"
+version = "1.1.0"
 description = "QuantaKit SDK — build, simulate and run quantum circuits. Book Edition 1.0: stable API, offline local simulator."
 readme = "README.md"
 license = "Apache-2.0"
