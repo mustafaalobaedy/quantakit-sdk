@@ -43,6 +43,10 @@ Switch to the cloud by changing one line: `backend = CloudService(token="qk_..."
 
 Bit strings are written with the highest qubit on the left (`"01"` means q0 = 1, q1 = 0).
 
+**`data.c` or `data.meas`?** The name after `data.` is the circuit's classical register: `QuantumCircuit(2, 2)` with
+`qc.measure(...)` gives `data.c`; `qc.measure_all()` gives `data.meas`. `result[0].join_data().get_counts()` works for
+both. See https://quantakit.my/docs#register-names.
+
 ## Stability promise (Book Edition)
 - Version **1.0.0** is frozen for the book. Pin it: `pip install quantakit==1.0.0`.
 - Every **1.x** release keeps every documented 1.0 API working. Anything deprecated keeps working for at least two minor releases.
