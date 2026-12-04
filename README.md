@@ -1,5 +1,10 @@
 # QuantaKit SDK — Book Edition 1.0
 
+[![PyPI](https://img.shields.io/pypi/v/quantakit)](https://pypi.org/project/quantakit/)
+[![Python](https://img.shields.io/pypi/pyversions/quantakit)](https://pypi.org/project/quantakit/)
+[![Tests](https://github.com/mustafaalobaedy/quantakit-sdk/actions/workflows/tests.yml/badge.svg)](https://github.com/mustafaalobaedy/quantakit-sdk/actions/workflows/tests.yml)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
+
 Build, simulate and run quantum circuits in Python. **Everything runs offline** on the built-in simulator — no account,
 no token, no quota. QuantaKit Cloud (https://quantakit.my) is optional.
 
